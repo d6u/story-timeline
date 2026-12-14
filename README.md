@@ -74,6 +74,28 @@ Open http://localhost:5173 and pick a project in the project picker: `画皮` or
 | API | http://localhost:4000/graphql | GraphQL endpoint and GraphiQL |
 | Web | http://localhost:5173 | Timeline app |
 
+## Run with Docker
+
+The image runs the API and the web app in one process. Build it and start it from the repository root:
+
+```sh
+docker compose up -d --build
+```
+
+Open http://localhost:4000. On OrbStack, http://novel-writer.orb.local also works. GraphiQL is at `/graphql`.
+
+The projects live in the named volume `novel-writer-data`, mounted at `/data`. On the first start the volume is empty, so the container copies the two example projects into it. Later starts keep your data. `docker compose down` keeps the volume; `docker compose down -v` deletes it.
+
+To copy a project in or out, use `docker cp`. The server runs as the `node` user, and `docker cp` does not give a copied-in file to that user, so change its owner, or the project is read-only. The project shows up in the project picker without a restart.
+
+```sh
+docker cp my-novel.sqlite novel-writer:/data/
+docker exec -u root novel-writer chown node:node /data/my-novel.sqlite
+docker cp novel-writer:/data/odyssey.sqlite .
+```
+
+The API has no auth, so `compose.yaml` binds the port to `127.0.0.1` only. The container listens on `0.0.0.0` and sets `ALLOWED_HOSTS=novel-writer.orb.local`, so the `Host` check stays on.
+
 ## Example projects
 
 The repository ships two example projects. Both works are in the public domain. All text in the projects is a new summary; nothing is copied from a translation.
@@ -96,9 +118,11 @@ One project is one SQLite file. The API reads the data folder and lists every `*
 | `DATA_DIR` | `apps/api/data` | The folder the API serves |
 | `PORT` | `4000` | The API port |
 | `HOST` | `127.0.0.1` | The address the API listens on. The API has no auth, so keep it local. `0.0.0.0` listens on every interface |
+| `ALLOWED_HOSTS` | none | Host names the API is reached under, comma-separated, for example `novel-writer.orb.local`. The `Host` header may name them, and pages served from them may send requests. With at least one name, the `Host` check stays on with `HOST=0.0.0.0` |
+| `WEB_DIR` | none | A folder with the built web app (`apps/web/dist`). When set, the API serves the app on every path outside `/graphql` |
 | `API_URL` | `http://localhost:4000` | Where the Vite proxy sends `/graphql` |
 
-The API accepts browser requests only from pages on `localhost`, `127.0.0.1`, or `[::1]`. A request with another `Origin` header gets 403, so a page on another site cannot send a mutation. A request whose `Host` header is not this machine or `HOST` also gets 403. curl and scripts send no `Origin` and work as before.
+The API accepts browser requests only from pages on `localhost`, `127.0.0.1`, `[::1]`, or a name in `ALLOWED_HOSTS`. A request with another `Origin` header gets 403, so a page on another site cannot send a mutation. A request whose `Host` header is not this machine, `HOST`, or a name in `ALLOWED_HOSTS` also gets 403. With `HOST=0.0.0.0` and no `ALLOWED_HOSTS`, the `Host` check is off. curl and scripts send no `Origin` and work as before.
 
 To add a project, create a database file in the data folder:
 
@@ -245,6 +269,7 @@ These commands run in every workspace package. The API tests create temporary SQ
 | `apps/api/src/graphql/` | Pothos types, enums, inputs, the `Mutation` type, descriptions, and the Yoga app. |
 | `apps/api/src/projects/write.ts` | Upsert and delete one row of any table, and rename a parent key; turns SQLite constraint errors into GraphQL errors that name the rule. |
 | `apps/api/src/server.ts` | HTTP server entry point. |
+| `apps/api/src/web.ts` | Serves the built web app when `WEB_DIR` is set. |
 | `apps/api/schema.graphql` | The committed GraphQL SDL with descriptions. |
 | `apps/api/scripts/create-db.ts` | Database creation command. |
 | `apps/api/scripts/seed-example.ts` | Builds the example projects `data/画皮.sqlite` and `data/odyssey.sqlite`. |
@@ -260,6 +285,8 @@ These commands run in every workspace package. The API tests create temporary SQ
 | `apps/web/src/data/assemble.ts` | Turns a GraphQL result into the app's view model. |
 | `apps/web/src/timeline/build.ts` | Derives lanes, sections, and filters from the view model. |
 | `apps/web/src/components/` | Timeline, sidebar, detail panel, and shadcn UI. |
+| `Dockerfile`, `docker-entrypoint.sh` | The image: API and built web app in one process. The entrypoint seeds an empty data folder with the examples. |
+| `compose.yaml` | Runs the image on `127.0.0.1:4000` with a named data volume. |
 
 Git ignores `node_modules/`, `apps/web/dist/`, `.DS_Store`, `.claude/`, project databases other than the examples, and SQLite journal files. The schema uses Drizzle ORM `0.45.4` and Drizzle Kit `0.31.11`.
 

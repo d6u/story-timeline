@@ -115,3 +115,54 @@ test('the Host header must name this machine, which stops DNS rebinding', async 
     assert.equal(any.status, 200, 'HOST=0.0.0.0 turns the Host check off');
   }, { extraHosts: null });
 });
+
+test('ALLOWED_HOSTS names pass the Host and Origin checks, and keep the Host check on with HOST=0.0.0.0', async () => {
+  const named = 'novel-writer.orb.local';
+  const post = (yoga: App, host: string, origin?: string) =>
+    yoga.fetch(`http://${host}/graphql`, {
+      method: 'POST',
+      headers: { host, 'content-type': 'application/json', ...(origin ? { origin } : {}) },
+      body: JSON.stringify({ query: QUERY }),
+    });
+  await withApp(async (yoga) => {
+    for (const origin of [`http://${named}`, `https://${named}`, `http://${named}:4000`, undefined]) {
+      const response = await post(yoga, named, origin);
+      assert.equal(response.status, 200, `origin ${origin}`);
+      assert.ok((await response.json()).data.projects.length > 0);
+      if (origin) assert.equal(response.headers.get('access-control-allow-origin'), origin);
+    }
+    assert.equal((await post(yoga, `${named}:4000`)).status, 200, 'with a port');
+    assert.equal((await post(yoga, 'localhost:4000', 'http://localhost:4000')).status, 200, 'loopback still works');
+    assert.equal((await post(yoga, 'NOVEL-WRITER.orb.local')).status, 200, 'host names ignore case');
+
+    assert.equal((await post(yoga, 'evil.example')).status, 403, 'other Host');
+    assert.equal((await post(yoga, 'my-laptop.lan:4000')).status, 403, 'the Host check stays on');
+    for (const origin of ['http://evil.example', `http://${named}.evil.example`, `ftp://${named}`, 'null']) {
+      const response = await post(yoga, named, origin);
+      assert.equal(response.status, 403, `origin ${origin}`);
+      assert.equal(response.headers.get('access-control-allow-origin'), null);
+    }
+  }, { extraHosts: null, allowedHosts: [named] });
+
+  await withApp(async (yoga) => {
+    assert.equal((await post(yoga, '192.168.1.5:4000')).status, 200, 'HOST address');
+    assert.equal((await post(yoga, named, `http://${named}`)).status, 200, 'named host');
+    assert.equal((await post(yoga, 'evil.example')).status, 403);
+  }, { extraHosts: ['192.168.1.5'], allowedHosts: [named] });
+});
+
+test('without ALLOWED_HOSTS, only loopback origins pass and HOST=0.0.0.0 still turns the Host check off', async () => {
+  const named = 'novel-writer.orb.local';
+  for (const options of [{}, { allowedHosts: [] }, { extraHosts: null, allowedHosts: [] }] as AppOptions[]) {
+    await withApp(async (yoga) => {
+      const response = await yoga.fetch(`http://localhost:4000/graphql`, {
+        method: 'POST',
+        headers: { origin: `http://${named}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ query: QUERY }),
+      });
+      assert.equal(response.status, 403, JSON.stringify(options));
+      const host = await yoga.fetch(`http://${named}/graphql?query=${encodeURIComponent(QUERY)}`, { headers: { host: named } });
+      assert.equal(host.status, options.extraHosts === null ? 200 : 403, JSON.stringify(options));
+    }, options);
+  }
+});

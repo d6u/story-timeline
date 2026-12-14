@@ -1,0 +1,22 @@
+# Runs Story Timeline in one container: http://localhost:4000 (and http://novel-writer.orb.local on OrbStack).
+# Start or update: docker compose up -d --build
+name: novel-writer
+
+services:
+  novel-writer:
+    build: .
+    image: novel-writer:latest
+    container_name: novel-writer
+    restart: unless-stopped
+    # The API has no auth, so the port is bound to this machine only.
+    ports:
+      - "127.0.0.1:4000:4000"
+    environment:
+      ALLOWED_HOSTS: novel-writer.orb.local
+    volumes:
+      - novel-writer-data:/data
+    labels:
+      dev.orbstack.domains: novel-writer.orb.local
+
+volumes:
+  novel-writer-data:
